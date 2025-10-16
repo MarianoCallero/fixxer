@@ -1,0 +1,34 @@
+version: 0.2
+env:
+  exported-variables:
+    - APP_NAME
+    - APP_ENVIRONMENT
+    - APP_VERSION
+    - ARTIFACT_NAME
+phases:
+  install:
+    runtime-versions:
+      java: corretto21
+      nodejs: 12
+    commands:
+      - curl -LO https://corretto.aws/downloads/latest/amazon-corretto-21-x64-linux-jdk.rpm
+      - yum localinstall amazon-corretto-21-x64-linux-jdk.rpm -y
+      - JAVA_HOME=/usr/lib/jvm/java-21-amazon-corretto
+      - npm install -g jfrog-cli-v2 --unsafe-perm=true
+      - APP_NAME=$(mvn org.apache.maven.plugins:maven-help-plugin:3.1.0:evaluate -Dexpression=project.name -q -DforceStdout)
+      - APP_VERSION=$(mvn org.apache.maven.plugins:maven-help-plugin:3.1.0:evaluate -Dexpression=project.version -q -DforceStdout)
+      - jfrog c add artifactory --user=$JFROG_TRADER_RESOLVE_USER --password=$JFROG_TRADER_RESOLVE_PASS --url=$JFROG_URL --interactive=false
+      - jfrog mvnc --server-id-resolve=artifactory --server-id-deploy=artifactory --repo-resolve-releases=$JFROG_TRADER_RESOLVE_REPO_MAVEN --repo-resolve-snapshots=$JFROG_TRADER_RESOLVE_REPO_MAVEN_SNAPSHOT --repo-deploy-releases=$JFROG_TRADER_RESOLVE_REPO_MAVEN --repo-deploy-snapshots=$JFROG_TRADER_RESOLVE_REPO_MAVEN_SNAPSHOT
+  build:
+    commands:
+      - jfrog rt mvn package -Dartifactory.publish.artifacts=false
+      - jfrog mvn package -P remote -Dartifactory.publish.artifacts=false
+      - unzip -q dist/$APP_NAME-$APP_VERSION.jar -d dist
+      - rm -fr dist/$APP_NAME-$APP_VERSION.jar
+      - aws s3 cp s3://$BUCKET_NAME/config/template.json ./template.json
+      - aws cloudformation package --template-file template.yml --s3-bucket $BUCKET_NAME --output-template-file outputtemplate.yml --kms-key-id $KMS_KEY_ID --s3-prefix $APP_NAME/Artifacts
+artifacts:
+  files:
+    - template.yml
+    - outputtemplate.yml
+    - template.json
